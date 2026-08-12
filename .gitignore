@@ -10,9 +10,20 @@ __pycache__/
 *.pyd
 .Python
 
-# Logs and results
+# Logs and results — track JSON results (small), ignore verbose logs
 logs/*.log
-logs/*.json
+logs/backup_session.log
+logs/flash_session.log
+logs/firmware_session.log
+# Keep result JSON files in version control
+!logs/detection_result.json
+!logs/backup_result.json
+!logs/backup_progress.json
+!logs/firmware_result.json
+!logs/flash_result.json
+!logs/flash_progress.json
+!logs/gpt_table.txt
+!logs/pipeline_state.json
 
 # Large firmware and backup files (track metadata only)
 firmware/*.zip
