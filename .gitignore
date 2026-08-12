@@ -1,0 +1,41 @@
+# Virtual environment
+venv/
+.venv/
+env/
+
+# Python cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Logs and results
+logs/*.log
+logs/*.json
+
+# Large firmware and backup files (track metadata only)
+firmware/*.zip
+firmware/*.7z
+firmware/*.img
+backups/*.img
+backups/*.bin
+backups/*.7z
+backups/*.img.gz
+backups/userdata.img
+backups/data.img
+
+# Keep loader binaries in version control (small, critical)
+!loaders/*.bin
+!loaders/*.elf
+!loaders/*.mbn
+
+# macOS
+.DS_Store
+.AppleDouble
+.LSOverride
+
+# Temp files
+*.tmp
+*.temp
+.edl_session_*
