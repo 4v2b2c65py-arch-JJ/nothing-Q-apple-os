@@ -144,47 +144,41 @@ def fetch_releases(max_pages: int = 3) -> list:
 def find_best_release(releases: list, variant: str = None) -> tuple:
     """
     Find the best release for Nothing Phone 2 (Pong).
-    Returns (release_info, variant_string) or (None, None).
+    Releases are named: Pong_V3.2-250917-1451_3.2
+    Assets: *-image.7z (boot/firmware) + *-image-logical.7z.001/.002/.003 (system/vendor)
+    Returns (release_info, tag_prefix) or (None, None).
     """
     log("Searching for Nothing Phone 2 (Pong) firmware release…", "HEAD")
 
-    variants_to_try = [variant] if variant else VARIANT_PRIORITY
-
     for rel in releases:
-        tag = rel.get("tag_name", "")
+        tag  = rel.get("tag_name", "")
         name = rel.get("name", "")
 
-        # Must mention Pong or Phone 2
-        if not any(x in name or x in tag for x in ["Pong", "pong", "Phone_2", "Phone2"]):
+        # Must be a Pong release
+        if not tag.startswith("Pong_") and "Pong" not in name:
             continue
 
-        # Skip pre-releases unless no stable found
+        # Skip pre-releases and drafts
         if rel.get("prerelease") or rel.get("draft"):
             continue
 
-        assets = rel.get("assets", [])
+        assets      = rel.get("assets", [])
         asset_names = [a["name"] for a in assets]
 
-        for v in variants_to_try:
-            # Check for boot, firmware, and logical archives for this variant
-            has_boot     = any("image-boot" in n and v in n for n in asset_names)
-            has_firmware = any("image-firmware" in n and v in n for n in asset_names)
-            has_logical  = any("image-logical" in n and v in n for n in asset_names)
+        # Check for the two required archive types:
+        # 1. *-image.7z  (boot + firmware blobs)
+        # 2. *-image-logical.7z.001  (logical partitions, split)
+        has_image   = any(n.endswith("-image.7z") for n in asset_names)
+        has_logical = any("-image-logical.7z" in n for n in asset_names)
 
-            if has_boot and has_firmware and has_logical:
-                log(f"  Found release: {name} (tag: {tag}) variant: {v}", "OK")
-                return rel, v
+        if has_image and has_logical:
+            # Extract the build tag prefix (e.g. "Pong_V3.2-250917-1451")
+            prefix = next((n.replace("-image.7z", "") for n in asset_names
+                           if n.endswith("-image.7z")), tag)
+            log(f"  Found release: {name} (prefix: {prefix})", "OK")
+            return rel, prefix
 
-        # Try without variant filter (some releases have no variant suffix)
-        has_boot     = any("image-boot" in n for n in asset_names)
-        has_firmware = any("image-firmware" in n for n in asset_names)
-        has_logical  = any("image-logical" in n for n in asset_names)
-
-        if has_boot and has_firmware and has_logical:
-            log(f"  Found release: {name} (tag: {tag}) [no variant suffix]", "OK")
-            return rel, "ANY"
-
-    log("  No suitable release found in fetched pages", "WARN")
+    log("  No suitable Pong release found", "WARN")
     return None, None
 
 
@@ -385,7 +379,7 @@ def main():
 
     # ── Fetch GitHub releases ─────────────────────────────────────────────
     releases = fetch_releases()
-    release, variant = find_best_release(releases, args.variant)
+    release, prefix = find_best_release(releases, args.variant)
 
     if not release:
         log("Could not find a suitable release automatically.", "ERR")
@@ -399,7 +393,7 @@ def main():
         sys.exit(1)
 
     result["release_tag"] = release.get("tag_name")
-    result["variant"]     = variant
+    result["variant"]     = prefix
     result["source"]      = "github"
 
     # ── Download the required archives ───────────────────────────────────
@@ -411,17 +405,18 @@ def main():
         url  = asset["browser_download_url"]
         size = asset.get("size", 0)
 
-        # Match boot, firmware, logical archives for the selected variant
-        is_target = (
-            ("image-boot" in name or "image-firmware" in name or "image-logical" in name)
-            and (variant == "ANY" or variant in name or "-image-" in name)
-        )
+        # Match: *-image.7z (boot+firmware) and *-image-logical.7z.* (split logical)
+        is_image   = name.endswith("-image.7z")
+        is_logical = "-image-logical.7z" in name
+        # Also grab hash file for verification
+        is_hash    = name.endswith(".sha256")
 
-        if is_target:
+        if is_image or is_logical or is_hash:
             archives_to_get.append({
                 "name": name,
                 "url": url,
                 "size_mb": round(size / 1e6, 1),
+                "type": "hash" if is_hash else ("image" if is_image else "logical"),
             })
 
     if not archives_to_get:
@@ -451,7 +446,14 @@ def main():
     # ── Extract all downloaded archives ──────────────────────────────────
     log("Extracting firmware archives…", "HEAD")
     extract_results = {}
-    for arch_path_str in downloaded:
+
+    # Find the .7z.001 file — 7z handles multi-part automatically from .001
+    single_archives = [p for p in downloaded if Path(p).suffix == ".7z"]
+    multi_first     = [p for p in downloaded if p.endswith(".7z.001")]
+
+    to_extract = single_archives + multi_first
+
+    for arch_path_str in to_extract:
         arch_path = Path(arch_path_str)
         ok = extract_archive(arch_path, FIRMWARE_DIR)
         extract_results[arch_path.name] = ok

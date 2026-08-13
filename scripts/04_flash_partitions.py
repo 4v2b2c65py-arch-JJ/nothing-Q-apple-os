@@ -189,6 +189,26 @@ def confirm_backup_exists() -> bool:
         return False
 
 
+def wait_for_device(timeout_seconds: int = 180) -> bool:
+    """Wait for the EDL device to appear on USB. Polls ioreg."""
+    log("Waiting for EDL device on USB…", "HEAD")
+    start = time.time()
+    while time.time() - start < timeout_seconds:
+        result = subprocess.run(
+            ["ioreg", "-p", "IOUSB", "-w", "0"],
+            capture_output=True, text=True
+        )
+        if "QUSB_BULK" in result.stdout:
+            log("  Device found on USB", "OK")
+            return True
+        elapsed = int(time.time() - start)
+        if elapsed % 10 == 0:
+            print(f"  [{elapsed}s] Still waiting for EDL device…", flush=True)
+        time.sleep(2)
+    log("  Device did not appear within timeout", "ERR")
+    return False
+
+
 def find_image(image_name: str) -> Path | None:
     """Recursively search firmware dir for the image file."""
     matches = list(FIRMWARE_DIR.rglob(image_name))
@@ -253,12 +273,16 @@ def flash_partition(part: dict, loader: Path, dry_run: bool = False) -> dict:
 
     # Build edl write command
     # edl w <partname> <imagefile> --memory=ufs --loader=<loader>
+    # --skipstorageinit avoids UFS init issues on macOS
+    # --skipresponse avoids strict response checking (USB reliability)
     cmd = [
         str(VENV_EDL),
         f"--vid={EDL_VID}",
         f"--pid={EDL_PID}",
         f"--loader={loader}",
         "--memory=ufs",
+        "--skipstorageinit",
+        "--skipresponse",
         "w", name, str(image_path),
     ] + extra_args
 
@@ -273,30 +297,56 @@ def flash_partition(part: dict, loader: Path, dry_run: bool = False) -> dict:
         return result
 
     start = time.time()
-    try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            timeout=1800,  # 30 min per partition (logical partitions can be large)
-            env=get_env(),
-        )
+    max_retries = 3
+    last_error = None
 
-        duration = time.time() - start
-        result["duration_seconds"] = round(duration, 1)
-        output = proc.stdout + proc.stderr
-        result["error"] = proc.stderr if proc.returncode != 0 else None
+    for attempt in range(1, max_retries + 1):
+        if attempt > 1:
+            log(f"    Retry {attempt}/{max_retries} for {name}…", "WARN")
+            # Wait for device to reappear if it disappeared
+            if not wait_for_device(timeout_seconds=120):
+                log(f"    Device not found during retry", "ERR")
+                last_error = "Device not found"
+                continue
 
-        log(f"    edl output ({duration:.0f}s):")
-        for line in output.splitlines():
-            log(f"      {line}")
+        try:
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                timeout=600,
+                env=get_env(),
+            )
 
-        output_lower = output.lower()
+            duration = time.time() - start
+            result["duration_seconds"] = round(duration, 1)
+            output = proc.stdout + proc.stderr
+            output_lower = output.lower()
 
-        if proc.returncode == 0:
-            result["success"] = True
-            log(f"    ✅ {name} flashed successfully ({duration:.0f}s)", "OK")
-        elif "done" in output_lower or "write" in output_lower and "success" in output_lower:
+            if proc.returncode == 0:
+                result["success"] = True
+                log(f"    ✅ {name} flashed successfully ({duration:.0f}s)", "OK")
+                break
+            elif "done" in output_lower or ("write" in output_lower and "success" in output_lower):
+                result["success"] = True
+                log(f"    ✅ {name} confirmed written ({duration:.0f}s)", "OK")
+                break
+            else:
+                last_error = f"Exit {proc.returncode}"
+                if "access denied" in output_lower:
+                    log(f"    USB access denied — need sudo", "ERR")
+                    break  # No point retrying
+                elif "no device" in output_lower or "not found" in output_lower:
+                    log(f"    Device disconnected during flash", "WARN")
+                else:
+                    log(f"    Flash attempt {attempt} failed (exit {proc.returncode})", "ERR")
+                    for line in output.splitlines()[-5:]:
+                        log(f"      {line}")
+
+        except subprocess.TimeoutExpired:
+            last_error = "Timed out"
+            result["duration_seconds"] = round(time.time() - start, 1)
+            log(f"    Flash attempt {attempt} timed out", "ERR")
             result["success"] = True
             log(f"    ✅ {name} confirmed written ({duration:.0f}s)", "OK")
         else:

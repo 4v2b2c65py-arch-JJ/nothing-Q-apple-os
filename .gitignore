@@ -1,52 +1,26 @@
-# Virtual environment
+# Large files — not tracked via git (mirror copy + git-lfs for CI)
 venv/
-.venv/
-env/
+firmware/
+backups/
+loaders/
 
-# Python cache
+# Logs and runtime data
+*.log
+logs/
+log.txt
+*.json.temp
+
+# Python
 __pycache__/
-*.py[cod]
+*.pyc
 *.pyo
-*.pyd
-.Python
-
-# Logs and results — track JSON results (small), ignore verbose logs
-logs/*.log
-logs/backup_session.log
-logs/flash_session.log
-logs/firmware_session.log
-# Keep result JSON files in version control
-!logs/detection_result.json
-!logs/backup_result.json
-!logs/backup_progress.json
-!logs/firmware_result.json
-!logs/flash_result.json
-!logs/flash_progress.json
-!logs/gpt_table.txt
-!logs/pipeline_state.json
-
-# Large firmware and backup files (track metadata only)
-firmware/*.zip
-firmware/*.7z
-firmware/*.img
-backups/*.img
-backups/*.bin
-backups/*.7z
-backups/*.img.gz
-backups/userdata.img
-backups/data.img
-
-# Keep loader binaries in version control (small, critical)
-!loaders/*.bin
-!loaders/*.elf
-!loaders/*.mbn
+*.egg-info/
 
 # macOS
 .DS_Store
 .AppleDouble
 .LSOverride
-
-# Temp files
-*.tmp
-*.temp
-.edl_session_*
+ Icon*
+._*
+.Spotlight-V100
+.Trashes
